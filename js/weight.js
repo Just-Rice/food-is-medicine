@@ -187,6 +187,27 @@
       ? Math.ceil(deltaKg / rate) : null;
     result.deltaKg = Math.round(deltaKg * 10) / 10;
 
+    // A target on the wrong side of the current weight (or equal to it, which
+    // is where the form starts for anyone in the healthy range) has no gap to
+    // close. Quoting a deficit then tells someone to eat 550 kcal less a day
+    // toward a goal they have already reached.
+    var noGap = !(deltaKg * direction > 0);
+    if (noGap) {
+      result.weeklyChange = 0;
+      result.dailyAdjust = 0;
+      result.targetIntake = tdee;
+      result.weeks = null;
+      result.warnings.push({
+        level: 'warn',
+        title: plan.goal === 'lose'
+          ? 'Your target is not below your current weight'
+          : 'Your target is not above your current weight',
+        body: 'There is no gap to close, so no daily adjustment is shown. Set a target ' +
+              (plan.goal === 'lose' ? 'lower' : 'higher') + ' than ' + fmt(profile.weightKg) +
+              ' kg, or choose Maintain.'
+      });
+    }
+
     // ---- safety checks, ordered most serious first ----------------------
 
     if (plan.goal === 'lose' && currentBmi < 18.5) {
@@ -215,7 +236,7 @@
       result.blocked = true;
     }
 
-    if (!result.blocked && plan.goal === 'lose') {
+    if (!result.blocked && !noGap && plan.goal === 'lose') {
       var floor = FLOOR[profile.sex] || 1200;
       if (result.targetIntake < floor) {
         result.warnings.push({
@@ -239,7 +260,7 @@
       }
     }
 
-    if (Math.abs(rate) > profile.weightKg * 0.01) {
+    if (!noGap && Math.abs(rate) > profile.weightKg * 0.01) {
       result.warnings.push({
         level: 'warn',
         title: 'That is faster than the usual recommendation',
