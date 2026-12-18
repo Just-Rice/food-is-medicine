@@ -22,6 +22,12 @@
     });
   }
 
+  // A hand-typed or truncated link can carry a stray "%" ("#/foods?q=100%"),
+  // which makes decodeURIComponent throw and leaves the previous page on screen.
+  function safeDecode(s) {
+    try { return decodeURIComponent(s); } catch (e) { return s; }
+  }
+
   function fmt(v) {
     if (v == null || isNaN(v)) return '—';
     var a = Math.abs(v);
@@ -276,6 +282,8 @@
       fmt(p.heightCm) + '&nbsp;cm · ' + fmt(p.weightKg) + '&nbsp;kg</span>' +
       (stage
         ? '<span>' + (stage === 'pregnant' ? 'Pregnant' : 'Breastfeeding') + '</span>'
+        // No calorie figure under 18, here as everywhere else on the site.
+        : !DRI.energyApplies(p.age) ? ''
         : '<span><strong>' + e.tdee + '</strong>&nbsp;kcal/' + esc(t('daily_total').toLowerCase()) + '</span>') +
       '<a href="#/you">' + esc(t('nav_you')) + '</a></div>';
   }
@@ -407,7 +415,7 @@
         (hidden ? ' <span class="dim">· ' + esc(t('hidden_by_diet', { n: hidden })) +
           ' <a href="#/settings">' + esc(t('nav_settings')) + '</a></span>' : '') +
         (capped ? ' <span class="dim">· ' +
-          esc(t('showing_some', { n: PAGE_SIZE, total: list.length })) + '</span>' : '');
+          esc(t('showing_some', { n: PAGE_SIZE, total: list.length.toLocaleString('en') })) + '</span>' : '');
 
       var grid = document.getElementById('foodGrid');
       if (!list.length) {
@@ -443,7 +451,7 @@
       if (wrap) {
         wrap.innerHTML = capped
           ? '<button class="btn ghost" type="button" id="showAllBtn">' +
-            esc(t('show_all', { total: list.length })) + '</button>'
+            esc(t('show_all', { total: list.length.toLocaleString('en') })) + '</button>'
           : '';
         var btn = document.getElementById('showAllBtn');
         if (btn) {
@@ -468,7 +476,7 @@
       main.innerHTML = '<p class="hint" style="padding:24px 0">Loading the full food list…</p>';
       FoodsMore.load().then(function () {
         // Still on this food's page (the reader may have moved on meanwhile).
-        if (decodeURIComponent(location.hash.split('?')[0]) === '#/food/' + slug) viewFood(slug);
+        if (safeDecode(location.hash.split('?')[0]) === '#/food/' + slug) viewFood(slug);
       }, function () { viewMissing(); });
       return;
     }
@@ -604,7 +612,10 @@
     // at age 1-3 against 400 for an adult -- so the limits shown have to follow
     // whoever is reading.
     var prof = Profile.get();
-    var limits = DRI.upperLimitsFor(prof ? prof.age : 30);
+    var age = prof ? prof.age : 30;
+    var limits = DRI.upperLimitsFor(age);
+    // The adult limits start at 19; below that the figure is the child's own.
+    var whose = age >= 19 ? 'for adults' : 'at age ' + age;
     Object.keys(limits).forEach(function (key) {
       var amount = food.nutrients[key];
       if (amount == null) return;
@@ -618,7 +629,7 @@
         '<p><strong>' + esc(nutrientLabel(h.key)) + ': ' +
         (h.pct >= 100 ? 'this portion exceeds' : 'this portion reaches ' + Math.round(h.pct) + '% of') +
         ' the tolerable upper intake level</strong> of ' + fmt(h.ul.value) + ' ' +
-        (UNIT_LABEL[h.ul.unit] || h.ul.unit) + ' a day for adults. ' + englishMark() + '</p>' +
+        (UNIT_LABEL[h.ul.unit] || h.ul.unit) + ' a day ' + whose + '. ' + englishMark() + '</p>' +
         '<p>' + esc(h.ul.note) + '</p></div>';
     }).join('');
   }
@@ -869,9 +880,11 @@
     if (p) {
       wVal = imperial ? Math.round(Profile.kgToLb(p.weightKg)) : Math.round(p.weightKg * 10) / 10;
       if (imperial) {
-        var totalIn = Profile.cmToIn(p.heightCm);
+        // Round to whole inches first: rounding the remainder alone turns
+        // 182 cm (71.65 in) into "5 ft 12 in", which the form then rejects.
+        var totalIn = Math.round(Profile.cmToIn(p.heightCm));
         hVal = Math.floor(totalIn / 12);
-        hInVal = Math.round(totalIn % 12);
+        hInVal = totalIn % 12;
       } else { hVal = Math.round(p.heightCm); }
     }
 
@@ -1112,6 +1125,9 @@
   // View: weight change
   // ======================================================================
   var planState = { goal: 'lose', targetKg: null, rate: 0.5 };
+  // The default target is derived from the profile's weight, so a new weight
+  // must not keep showing a target picked for the old one.
+  Profile.onChange(function () { planState.targetKg = null; });
 
   function viewWeight() {
     var p = Profile.get();
@@ -1260,7 +1276,7 @@
           '<div class="energy-row">' +
           '<div class="macro"><div class="v">' + r.tdee + '<span class="u"> kcal</span></div>' +
           '<div class="l">' + esc(t('daily_total')) + '</div></div>' +
-          (maintain ? '' :
+          (maintain || !r.dailyAdjust ? '' :
             '<div class="macro"><div class="v">' + (r.dailyAdjust > 0 ? '+' : '') + r.dailyAdjust +
             '<span class="u"> kcal</span></div>' +
             '<div class="l">' + esc(t('daily_adjust')) + '</div></div>') +
@@ -2173,7 +2189,7 @@
       raw = raw.slice(0, qIdx);
       qs.split('&').forEach(function (pair) {
         var kv = pair.split('=');
-        if (kv[0] === 'q') query = decodeURIComponent(kv[1] || '').replace(/\+/g, ' ');
+        if (kv[0] === 'q') query = safeDecode((kv[1] || '').replace(/\+/g, ' '));
       });
     }
     var parts = raw.split('/').filter(Boolean);
